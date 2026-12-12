@@ -61,11 +61,23 @@ def main():
     receipt = os.environ.get('HANDOFF_RECEIPT')   # this run's finalized receipt: outcome[,correlation]
     if receipt:
         outcome, correlation = (receipt.split(',') + [''])[:2]
-        path = Path(os.environ['HERMES_HOME']) / 'logs' / 'update_receipts' / 'latest.json'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'correlation_id': correlation or os.environ.get('HERMES_UPDATE_CORRELATION_ID'),
-                                    'outcome': outcome, 'finished_at': '2026-10-05T12:00:00+00:00'}, indent=2),
-                        encoding='utf-8')
+        receipt_dir = Path(os.environ['HERMES_HOME']) / 'logs' / 'update_receipts'
+        receipt_dir.mkdir(parents=True, exist_ok=True)
+        record = json.dumps({'correlation_id': correlation or os.environ.get('HERMES_UPDATE_CORRELATION_ID'),
+                             'outcome': outcome, 'finished_at': '2026-10-05T12:00:00+00:00'}, indent=2)
+        if os.environ.get('HANDOFF_PM_OVERWRITES_LATEST'):
+            (receipt_dir / 'latest-update.json').write_text(record, encoding='utf-8')
+            (receipt_dir / 'latest.json').write_text(
+                json.dumps({'kind': 'sync', 'outcome': 'ok', 'finished_at': '2026-10-05T12:00:01+00:00'}, indent=2),
+                encoding='utf-8',
+            )
+        elif os.environ.get('HANDOFF_OLD_PARENT_CLOSED'):   # new child left it open; a pre-PMF-01 parent closed it
+            open_copy = json.loads(record)
+            open_copy.update(outcome='running', finished_at=None)
+            (receipt_dir / 'latest-update.json').write_text(json.dumps(open_copy, indent=2), encoding='utf-8')
+            (receipt_dir / 'latest.json').write_text(record, encoding='utf-8')
+        else:
+            (receipt_dir / 'latest.json').write_text(record, encoding='utf-8')
         return int(os.environ.get('HANDOFF_EXIT', '0'))
     print('Update complete!', flush=True)
     return 0
@@ -92,7 +104,7 @@ def _handoff(tmp_path: Path, *args: str, verify: str = 'pass\n', timeout: int = 
     try:
         out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True)
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True, check=False)
         out, _ = proc.communicate()
         pytest.fail(f'hand-off did not finish within {timeout}s: {out}')
     argv = [json.loads(line) for line in calls.read_text(encoding='utf-8-sig').splitlines()] if calls.exists() else []
@@ -152,6 +164,33 @@ def test_nonzero_exit_after_the_commit_point_is_installed_with_a_followup(tmp_pa
         assert (result['ok'], result['exit_code']) == (False, 130), result
 
 
+@pytest.mark.platforms('windows')
+def test_committed_receipt_survives_intervening_pm_sync_in_latest_json(tmp_path: Path) -> None:
+    """PMF-01: a PM sync overwriting ``latest.json`` must not blind ``windows.ps1`` to a committed
+    update recorded in ``latest-update.json``."""
+    code, out, argv, result, _ = _handoff(
+        tmp_path, HANDOFF_RECEIPT='interrupted', HANDOFF_EXIT='130', HANDOFF_PM_OVERWRITES_LATEST='1',
+    )
+    assert code == 0, out
+    assert (result['ok'], result['exit_code'], result['manual']) == (True, 0, True), result
+    assert result['message'].startswith('Hermes was updated, but'), result
+    assert argv[-1] == ['gateway', 'start', '--all'], argv
+
+
+@pytest.mark.platforms('windows')
+def test_run_left_open_in_latest_update_but_closed_by_pre_pmf01_parent_is_committed(tmp_path: Path) -> None:
+    """Updating FROM a pre-PMF-01 release: the new completion child's open copy stays in
+    ``latest-update.json`` when the old parent, Ctrl-C'd after the commit point, closes the run
+    in ``latest.json`` only. The hand-off still sees the commit."""
+    code, out, argv, result, _ = _handoff(
+        tmp_path, HANDOFF_RECEIPT='interrupted', HANDOFF_EXIT='130', HANDOFF_OLD_PARENT_CLOSED='1',
+    )
+    assert code == 0, out
+    assert (result['ok'], result['exit_code'], result['manual']) == (True, 0, True), result
+    assert result['message'].startswith('Hermes was updated, but'), result
+    assert argv[-1] == ['gateway', 'start', '--all'], argv
+
+
 _TIMED_CHECKOUT_HOLDER = """
 import msvcrt, os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT | os.O_BINARY, 0o644)
@@ -187,19 +226,19 @@ def test_marker_with_a_live_delegate_is_handed_to_it_at_finish(tmp_path: Path) -
     # delegate becomes the owner (canonical body, started_at kept, no delegate line).
     pid_file = tmp_path / 'delegate.pid'
     try:
-        code, out, _, result, home = _handoff(tmp_path, HANDOFF_DELEGATE=str(pid_file))
+        code, out, _, _result, home = _handoff(tmp_path, HANDOFF_DELEGATE=str(pid_file))
         assert code == 0, out
         marker = (home / '.hermes-update-in-progress').read_bytes().decode().split('\n')
         assert marker[0] == pid_file.read_text(encoding='utf-8-sig'), marker
         assert marker[2].startswith('ct:') and marker[3:] == [''], marker
     finally:
         if pid_file.exists():
-            subprocess.run(['taskkill', '/F', '/PID', pid_file.read_text(encoding='utf-8-sig')], capture_output=True)
+            subprocess.run(['taskkill', '/F', '/PID', pid_file.read_text(encoding='utf-8-sig')], capture_output=True, check=False)
 
 
 @pytest.mark.platforms('windows')
 def test_watchdog_remap_after_banner_reports_interrupted_followups(tmp_path: Path) -> None:
-    code, out, argv, result, _ = _handoff(
+    code, out, _argv, result, _ = _handoff(
         tmp_path, '-NoGateway', HANDOFF_HANG='Update complete! (v1.0.0)',
         HERMES_UPDATE_STEP_IDLE_SECONDS='3',
     )
@@ -210,7 +249,7 @@ def test_watchdog_remap_after_banner_reports_interrupted_followups(tmp_path: Pat
 
 @pytest.mark.platforms('windows')
 def test_cpu_busy_pipe_silent_update_is_not_killed_by_the_idle_watchdog(tmp_path: Path) -> None:
-    code, out, argv, result, _ = _handoff(
+    code, out, _argv, result, _ = _handoff(
         tmp_path, '-NoGateway', HANDOFF_BUSY_SECONDS='15', HERMES_UPDATE_STEP_IDLE_SECONDS='4',
     )
     assert code == 0, out
@@ -219,7 +258,7 @@ def test_cpu_busy_pipe_silent_update_is_not_killed_by_the_idle_watchdog(tmp_path
 
 @pytest.mark.platforms('windows')
 def test_hanging_update_help_probe_is_bounded(tmp_path: Path) -> None:
-    code, out, argv, result, _ = _handoff(
+    code, out, argv, _result, _ = _handoff(
         tmp_path, '-NoGateway', '-ProbeTimeoutSeconds', '10', timeout=120, HANDOFF_HELP_HANG='1',
     )
     assert code == 0, out
