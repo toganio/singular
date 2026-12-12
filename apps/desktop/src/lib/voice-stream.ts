@@ -1,3 +1,4 @@
+import { openGatewaySocket } from '@/api/canonical-protocol'
 import type { ResolvedOwner } from '@/hermes'
 import { resolveSiblingWsUrl } from '@/lib/sibling-ws-url'
 
@@ -43,7 +44,7 @@ export async function openDictationStream(
     url.searchParams.set('profile', owner.profile)
   }
 
-  const ws = new WebSocket(url.toString())
+  const ws = openGatewaySocket(url.toString())
   ws.binaryType = 'arraybuffer'
 
   let settled = false
@@ -68,8 +69,11 @@ export async function openDictationStream(
   }
 
   ws.onmessage = event => {
-    let message: { message?: string; text?: string; transcript?: string; type?: string }
+    if (settled) {
+      return
+    }
 
+    let message: { message?: string; text?: string; transcript?: string; type?: string }
     try {
       message = JSON.parse(String(event.data)) as typeof message
     } catch {
