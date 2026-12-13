@@ -32,12 +32,15 @@ SNAPSHOT_STALE_AFTER_S = 15 * 60.0
 
 _lock = threading.Lock()
 # slot key (home, provider, identity_id, base_url) → snapshot
-_snapshots: dict[tuple[str, str, str, str], "AccountUsageSnapshot"] = {}
+_snapshots: dict[tuple[str, str, str, str], AccountUsageSnapshot] = {}
 # slot key → monotonic time the stored snapshot's fetch STARTED (late-fetch guard)
 _started: dict[tuple[str, str, str, str], float] = {}
 # slot key → monotonic time of the last refresh try (success or failure)
 _last_try: dict[tuple[str, str, str, str], float] = {}
 _inflight: set[tuple[str, str, str, str]] = set()
+# legacy slot key → monotonic start of the latest background refresh that failed (raised, or got
+# no windows); cleared once a fetch that started later lands windows in that slot
+_failed: dict[tuple[str, str, str, str], float] = {}
 
 
 def _key(provider: str, identity_id: Optional[str] = None, base_url: Optional[str] = None) -> tuple[str, str, str, str]:
@@ -87,7 +90,7 @@ def _identity_id_for(provider: str, entry: Any) -> str:
 
 
 def remember_account_usage(
-    provider: Optional[str], snapshot: Optional["AccountUsageSnapshot"],
+    provider: Optional[str], snapshot: Optional[AccountUsageSnapshot],
     *, identity_id: Optional[str] = None, base_url: Optional[str] = None,
     started_monotonic: Optional[float] = None,
 ) -> None:
@@ -106,7 +109,7 @@ def remember_account_usage(
     snapshot. A fetch that STARTED before the freshest stored one cannot replace it either
     (``started_monotonic``), however late its response arrives.
     """
-    if not provider or snapshot is None or not snapshot.windows:
+    if not provider or snapshot is None or not snapshot.available or not snapshot.windows:
         return
     started = time.monotonic() if started_monotonic is None else started_monotonic
     with _lock:
@@ -123,16 +126,29 @@ def remember_account_usage(
                 continue  # a fresher fetch already landed; this late result must not replace it
             _snapshots[key] = snapshot
             _started[key] = started
+            if _failed.get(key, float("inf")) <= started:
+                del _failed[key]
 
 
 def cached_account_usage(
     provider: str, *, identity_id: Optional[str] = None, base_url: Optional[str] = None,
-) -> Optional["AccountUsageSnapshot"]:
+) -> Optional[AccountUsageSnapshot]:
     with _lock:
         return _snapshots.get(_key(provider, identity_id, base_url))
 
 
-def snapshot_is_stale(snapshot: Optional["AccountUsageSnapshot"]) -> bool:
+def account_usage_refresh_failed(provider: str) -> bool:
+    """Whether *provider*'s latest background refresh failed after the cached snapshot's fetch
+    started, within the staleness bound: a persistent display then says unavailable instead of
+    showing older numbers. The cached snapshot itself is left untouched."""
+    key = _key(provider)
+    with _lock:
+        failed = _failed.get(key)
+        return (failed is not None and time.monotonic() - failed <= SNAPSHOT_STALE_AFTER_S
+                and failed > _started.get(key, float("-inf")))
+
+
+def snapshot_is_stale(snapshot: Optional[AccountUsageSnapshot]) -> bool:
     """True when the snapshot is too old to render as a live gauge (the picker shows state
     ``unknown`` instead of trusting its percentages)."""
     from agent.account_usage import AccountUsageSnapshot as _Snapshot
@@ -184,10 +200,15 @@ def refresh_account_usage_async(providers: Iterable[str]) -> list[threading.Thre
 def _refresh_legacy(provider: str, key: tuple[str, str, str, str]) -> None:
     from agent.account_usage import fetch_account_usage
 
+    started, ok = time.monotonic(), False
     try:
-        fetch_account_usage(provider)  # remembers its own result
+        snapshot = fetch_account_usage(provider)  # remembers its own result
+        ok = snapshot is not None and snapshot.available and bool(snapshot.windows)
     finally:
-        _release_refresh(key)
+        with _lock:
+            if not ok:
+                _failed[key] = started
+            _inflight.discard(key)
 
 
 def refresh_account_usage_entries_async(requests: Iterable[dict]) -> list[threading.Thread]:
