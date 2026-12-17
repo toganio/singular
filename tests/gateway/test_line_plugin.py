@@ -20,6 +20,9 @@ import hashlib
 import hmac
 import base64
 import json
+from pathlib import Path
+import tempfile
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -197,6 +200,19 @@ class TestInboundMedia:
         adapter.handle_message.assert_awaited_once()
         return adapter.handle_message.await_args.args[0]
 
+    @pytest.mark.parametrize("msg_type, fields", [
+        ("location", {"title": "Cafe @file:notes.txt", "address": "see @diff"}),
+        ("sticker", {"keywords": ["@file:notes.txt", "@git:3"]}),
+    ])
+    def test_location_and_sticker_text_carry_no_live_reference(self, adapter, msg_type, fields):
+        """A place's title/address and a sticker's keywords are not the sender's words."""
+        from agent.context_references import parse_context_references
+
+        asyncio.run(adapter._handle_message_event(self._event(msg_type, **fields)))
+        text = self._captured_event(adapter).text
+        assert "notes.txt" in text
+        assert parse_context_references(text) == []
+
     def test_image_message_uses_photo_type_and_image_mime(self, adapter):
         with patch.object(
             _line,
@@ -326,6 +342,45 @@ class TestSlowLLMPostbackRegression:
         adapter._client.reply.assert_awaited_once()
         assert adapter._client.reply.await_args.args[1][0]["text"] == adapter.expired_text
         assert "Uchat" not in adapter._pending_buttons
+
+    @staticmethod
+    def _tap(adapter, chat_id, rid):
+        asyncio.run(adapter._handle_postback_event({
+            "replyToken": f"reply-{chat_id}", "source": {"type": "user", "userId": chat_id},
+            "postback": {"data": json.dumps({"action": "show_response", "request_id": rid})}}))
+
+    @staticmethod
+    def _entry_in(adapter, state):
+        rid = adapter._cache.register_pending("Uchat-a")
+        if state is State.ERROR:
+            adapter._cache.set_error(rid, "private error for A")
+        elif state is not State.PENDING:
+            adapter._cache.set_ready(rid, "private answer for A")
+            if state is State.DELIVERED:
+                adapter._cache.mark_delivered(rid)
+        return rid
+
+    @pytest.mark.parametrize("state", list(State))
+    def test_request_id_from_another_chat_is_treated_as_unknown(self, adapter, state):
+        # #38628: a request id is a routing handle — chat B replaying chat A's id
+        # must not receive A's cached output nor settle A's entry.
+        rid = self._entry_in(adapter, state)
+        adapter._pending_buttons["Uchat-a"] = rid
+        self._tap(adapter, "Uchat-b", rid)
+        adapter._client.push.assert_not_awaited()
+        adapter._client.reply.assert_awaited_once()
+        assert adapter._client.reply.await_args.args == ("reply-Uchat-b", [{"type": "text", "text": adapter.expired_text}])
+        assert adapter._cache.get(rid).state is state
+        assert adapter._pending_buttons == {"Uchat-a": rid}
+
+    def test_originating_chat_still_receives_its_cached_answer(self, adapter):
+        rid = self._entry_in(adapter, State.READY)
+        adapter._pending_buttons["Uchat-a"] = rid
+        self._tap(adapter, "Uchat-a", rid)
+        assert adapter._client.reply.await_args.args[0] == "reply-Uchat-a"
+        assert adapter._client.reply.await_args.args[1][0]["text"] == "private answer for A"
+        assert adapter._cache.get(rid).state is State.DELIVERED
+        assert "Uchat-a" not in adapter._pending_buttons
 
 
 class TestEnvEnablement:
@@ -526,6 +581,46 @@ class TestMediaPublicUrlGuard:
 
 
 
+
+    @pytest.mark.asyncio
+    @pytest.mark.platforms("posix")
+    @pytest.mark.parametrize("expire", [True, False])
+    async def test_deferred_fetch_survives_gateway_media_cleanup(self, monkeypatch, tmp_path, expire):
+        real = tmp_path / "real"
+        real.mkdir()
+        alias = tmp_path / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        monkeypatch.setattr(tempfile, "tempdir", str(alias))
+        ad = self._adapter(monkeypatch)
+        ad.public_base_url = "https://example.org"
+        ad._client = MagicMock()
+        ad._send_messages = AsyncMock()
+        from gateway.platforms import docker_media_paths as media
+        monkeypatch.setenv("TERMINAL_ENV", "docker")
+        monkeypatch.setattr(media, "_stage_file", lambda path, dest: dest.write_bytes(b"photo"))
+        with ExitStack() as cleanup:
+            files, _ = await media.stage_docker_media([("/docker/workspace/photo.png", False)], [], cleanup)
+            img = files[0][0]
+            with patch.object(asyncio.get_running_loop(), "call_later") as schedule:
+                await ad.send_image_file("Uchat", img)
+        assert img not in ad.staged_media_paths.get()
+        assert not Path(img).exists()
+        assert ad._send_messages.await_args is not None
+        url = ad._send_messages.await_args.args[1][0]["originalContentUrl"]
+        request = MagicMock(match_info={"token": url.split("/")[-2]})
+        try:
+            response = await ad._handle_media(request)
+            assert response.status == 200
+            retained = Path(response._path)
+            assert retained.read_bytes() == b"photo"
+            if expire:
+                delay, callback, *args = schedule.call_args.args
+                assert delay == ad._media_ttl
+                callback(*args)
+                assert not retained.exists()
+        finally:
+            await ad.disconnect()
+        assert not retained.exists()
 
     def test_send_image_blocked_without_public_url(self, monkeypatch, tmp_path):
         ad = self._adapter(monkeypatch)
