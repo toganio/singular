@@ -44,7 +44,7 @@ def test_cmd_list_plain_compact_output(monkeypatch, capsys):
         ("disk-cleanup", "2.0.0", "Bundled", "bundled", None, "disk-cleanup"),
         ("web-search-plus", "2.2.0", "Search", "git", None, "web-search-plus"),
     ]
-    monkeypatch.setattr(plugins_cmd, "_discover_all_plugins", lambda: entries)
+    monkeypatch.setattr(plugins_cmd, "_discover_all_plugins", lambda: plugins_cmd._PluginInventory(entries))
     monkeypatch.setattr(plugins_cmd, "_get_enabled_set", lambda: {"web-search-plus"})
     monkeypatch.setattr(plugins_cmd, "_get_disabled_set", lambda: set())
 
@@ -171,7 +171,7 @@ def test_unreadable_plugin_dir_is_skipped_by_every_manifest_scan(monkeypatch, tm
     (user_dir / "denied").chmod(0)
     monkeypatch.setattr(plugins_cmd, "_plugins_dir", lambda: user_dir)
     monkeypatch.setattr("hermes_cli.plugins.get_bundled_plugins_dir", lambda: bundled_dir)
-    monkeypatch.setattr(importlib.metadata, "entry_points", lambda: [])
+    monkeypatch.setattr(importlib.metadata, "entry_points", list)
 
     try:
         with caplog.at_level(logging.WARNING):
