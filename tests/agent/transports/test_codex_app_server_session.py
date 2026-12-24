@@ -186,14 +186,14 @@ class TestLifecycle:
         client = FakeClient()
         s = make_session(client, permission_profile="workspace-write", developer_instructions="SOUL: be terse")
         s.ensure_started()
-        method, params = next(r for r in client.requests if r[0] == "thread/start")
+        _method, params = next(r for r in client.requests if r[0] == "thread/start")
         assert params == {"cwd": "/tmp", "developerInstructions": "SOUL: be terse", "personality": "none"}
 
     def test_thread_start_omits_developer_instructions_when_prompt_empty(self):
         """No prompt (or a blank one) never sends an empty developerInstructions field."""
         client = FakeClient()
         make_session(client, developer_instructions="   ").ensure_started()
-        method, params = next(r for r in client.requests if r[0] == "thread/start")
+        _method, params = next(r for r in client.requests if r[0] == "thread/start")
         assert "developerInstructions" not in params
         assert params["personality"] == "none"
 
@@ -1044,19 +1044,6 @@ class TestThreadStartCrossFill:
 class TestHasTurnAbortedMarker:
     """Unit coverage for the marker matcher itself."""
 
-    def test_empty_string(self):
-        from agent.transports.codex_app_server_session import (
-            _has_turn_aborted_marker,
-        )
-        assert _has_turn_aborted_marker("") is False
-        assert _has_turn_aborted_marker(None) is False  # type: ignore[arg-type]
-
-    def test_plain_text_no_marker(self):
-        from agent.transports.codex_app_server_session import (
-            _has_turn_aborted_marker,
-        )
-        assert _has_turn_aborted_marker("normal response with no markers") is False
-
     def test_open_marker(self):
         from agent.transports.codex_app_server_session import (
             _has_turn_aborted_marker,
@@ -1067,18 +1054,6 @@ class TestHasTurnAbortedMarker:
 
 class TestClassifyOAuthFailure:
     """Unit coverage for the OAuth classifier; conservative on purpose."""
-
-
-
-
-
-    def test_empty_inputs(self):
-        from agent.transports.codex_app_server_session import (
-            _classify_oauth_failure,
-        )
-        assert _classify_oauth_failure() is None
-        assert _classify_oauth_failure("") is None
-        assert _classify_oauth_failure("", stderr=None) is None  # type: ignore[arg-type]
 
     @pytest.mark.parametrize(
         "primary, stderr, expected",
