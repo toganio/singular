@@ -18,6 +18,13 @@ export const esLocalModels: TranslationOverride<Translations['settings']['localM
   installing: 'Instalando el entorno…',
   installFailed: 'Falló la instalación del entorno',
   hardwareTitle: 'Este equipo',
+  hardwareTitleOn: machine => `Hardware de ${machine}`,
+  installDetailOn: machine =>
+    `Descarga el motor de inferencia llama.cpp (unos cientos de MB) en ${machine}. Los modelos que descargues se ejecutan por completo en ${machine}, sin cuenta.`,
+  quickstartDetailOn: (model, size, machine) =>
+    `Un clic lo configura todo en ${machine}: el motor local, ${model} (${size} de descarga) y tu modelo predeterminado para chats nuevos.`,
+  quickstartDetailReadyOn: (model, machine) =>
+    `Un clic convierte ${model} en tu modelo predeterminado para chats nuevos. Todo se ejecuta en ${machine}.`,
   hardwareLoading: 'Comprobando tu hardware…',
   vram: label => `${label} de memoria de GPU`,
   ram: label => `${label} de RAM`,
@@ -29,13 +36,11 @@ export const esLocalModels: TranslationOverride<Translations['settings']['localM
     'best-quality-resident':
       'El modelo de mayor calidad que se ejecuta por completo en tu GPU a máxima velocidad. La selección equilibra la calidad con la velocidad prevista en este hardware.',
     'speed-gated-quality':
-      'Cabe un modelo de mayor calidad en este equipo, pero respondería demasiado lento por el ancho de banda de su memoria; este es el mejor modelo que se mantiene rápido.',
-    'fastest-resident':
-      'Ningún modelo alcanza la velocidad máxima en este hardware; este es el que más se acerca ejecutándose por completo en la memoria de la GPU.'
+      'Cabe un modelo de mayor calidad en este equipo, pero respondería demasiado lento por el ancho de banda de su memoria; este es el mejor modelo que se mantiene rápido.'
   },
   noRecommendationTitle: 'No hay recomendación automática para este equipo',
   noRecommendationDetail:
-    'La configuración automática requiere un modelo seleccionado que quepa por completo en la memoria de la GPU o unificada. Aun así, puedes elegir un modelo abajo o explorar más modelos.',
+    'La configuración automática requiere un modelo seleccionado que se ejecute por completo en la memoria de la GPU o unificada a máxima velocidad. Aun así, puedes elegir un modelo abajo o explorar más modelos.',
   noRecommendationAction: 'Explorar modelos',
   downloaded: 'Descargado',
   downloadAction: size => `Descargar · ${size}`,
@@ -59,6 +64,8 @@ export const esLocalModels: TranslationOverride<Translations['settings']['localM
   updateTitle: 'Hay una actualización del motor',
   updateDetail: (next, current) =>
     `Hay una compilación más reciente de llama.cpp (${next}) lista para instalar; tienes ${current}. Los modelos siguen funcionando durante la descarga.`,
+  updateSameBuildDetail: tag =>
+    `Hermes ahora incluye llama.cpp ${tag} con archivos que necesita para funcionar. Al actualizar, el motor se vuelve a descargar; los modelos siguen funcionando durante la descarga.`,
   updateAction: 'Actualizar motor',
   updating: 'Actualizando el motor…',
   upToDateTitle: 'Motor actualizado',
