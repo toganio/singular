@@ -18,6 +18,13 @@ export const deLocalModels: TranslationOverride<Translations['settings']['localM
   installing: 'Laufzeit wird installiert…',
   installFailed: 'Laufzeit-Installation fehlgeschlagen',
   hardwareTitle: 'Dieser Rechner',
+  hardwareTitleOn: machine => `Hardware von ${machine}`,
+  installDetailOn: machine =>
+    `Lädt die llama.cpp-Inferenz-Engine (einige hundert MB) auf ${machine} herunter. Heruntergeladene Modelle laufen vollständig auf ${machine}, ohne Konto.`,
+  quickstartDetailOn: (model, size, machine) =>
+    `Ein Klick richtet auf ${machine} alles ein: die lokale Engine, ${model} (${size} Download) und Ihre Voreinstellung für neue Chats.`,
+  quickstartDetailReadyOn: (model, machine) =>
+    `Ein Klick macht ${model} zu Ihrer Voreinstellung für neue Chats. Alles läuft auf ${machine}.`,
   hardwareLoading: 'Ihre Hardware wird geprüft…',
   vram: label => `${label} GPU-Speicher`,
   ram: label => `${label} RAM`,
@@ -29,13 +36,11 @@ export const deLocalModels: TranslationOverride<Translations['settings']['localM
     'best-quality-resident':
       'Das Modell mit der höchsten Qualität, das komplett auf Ihrer GPU mit voller Geschwindigkeit läuft. Die Auswahl wägt Qualität gegen die erwartete Geschwindigkeit auf dieser Hardware ab.',
     'speed-gated-quality':
-      'Ein besseres Modell würde auf diesen Rechner passen, aber bei seiner Speicherbandbreite zu langsam reagieren — das ist das beste Modell, das schnell bleibt.',
-    'fastest-resident':
-      'Kein Modell erreicht volle Geschwindigkeit auf dieser Hardware; dieses kommt am nächsten und läuft komplett im GPU-Speicher.'
+      'Ein besseres Modell würde auf diesen Rechner passen, aber bei seiner Speicherbandbreite zu langsam reagieren — das ist das beste Modell, das schnell bleibt.'
   },
   noRecommendationTitle: 'Keine automatische Empfehlung für diesen Rechner',
   noRecommendationDetail:
-    'Die automatische Einrichtung braucht ein kuratiertes Modell, das vollständig in den Grafikspeicher oder den gemeinsamen Speicher passt. Sie können unten trotzdem ein Modell wählen oder weitere Modelle durchsuchen.',
+    'Die automatische Einrichtung braucht ein kuratiertes Modell, das vollständig im Grafikspeicher oder im gemeinsamen Speicher mit voller Geschwindigkeit läuft. Sie können unten trotzdem ein Modell wählen oder weitere Modelle durchsuchen.',
   noRecommendationAction: 'Modelle durchsuchen',
   downloaded: 'Heruntergeladen',
   downloadAction: size => `Download · ${size}`,
@@ -59,6 +64,8 @@ export const deLocalModels: TranslationOverride<Translations['settings']['localM
   updateTitle: 'Engine-Update verfügbar',
   updateDetail: (next, current) =>
     `Eine neuere llama.cpp-Version (${next}) ist bereit zur Installation – Sie verwenden ${current}. Während des Downloads laufen die Modelle weiter.`,
+  updateSameBuildDetail: tag =>
+    `Hermes liefert llama.cpp ${tag} jetzt mit Dateien aus, die es zum Ausführen braucht. Beim Aktualisieren wird die Engine erneut heruntergeladen; während des Downloads laufen die Modelle weiter.`,
   updateAction: 'Engine aktualisieren',
   updating: 'Engine wird aktualisiert…',
   upToDateTitle: 'Engine aktuell',
